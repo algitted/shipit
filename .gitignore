@@ -1,0 +1,11 @@
+# Installed libraries: can always be downloaded again
+node_modules/
+
+# Secrets: never committed
+secrets/
+.env
+
+# Local leftovers
+coverage/
+*.log
+*.cdx.json
