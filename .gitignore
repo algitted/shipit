@@ -9,3 +9,4 @@ secrets/
 coverage/
 *.log
 *.cdx.json
+*.swp
