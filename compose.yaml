@@ -1,0 +1,53 @@
+name: shipit
+
+services:
+  api:
+    build: .
+    image: shipit:local
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      DB_HOST: db
+      DB_PASSWORD_FILE: /run/secrets/app_db_password
+      API_KEY_FILE: /run/secrets/api_key
+    secrets: [app_db_password, api_key]
+    depends_on:
+      db: { condition: service_healthy }
+    networks: [front, back]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    restart: unless-stopped
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: shipit
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin_password
+    secrets: [db_admin_password, app_db_password]
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "shipit"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [back]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    restart: unless-stopped
+
+networks:
+  front: {}
+  back:
+    internal: true
+
+volumes:
+  pgdata: {}
+
+secrets:
+  db_admin_password: { file: ./secrets/db_admin_password.txt }
+  app_db_password: { file: ./secrets/app_db_password.txt }
+  api_key: { file: ./secrets/api_key.txt }
