@@ -1,0 +1,84 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: shipit
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } # new pod ready BEFORE an old one stops
+  selector:
+    matchLabels: { app: api }
+  template:
+    metadata:
+      labels: { app: api }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000 # lets the app read the mounted secret files
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: api
+          image: shipit:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: 3000 }
+          env:
+            - { name: DB_HOST, value: db }
+            - { name: DB_PASSWORD_FILE, value: /run/secrets/app_db_password }
+            - { name: API_KEY_FILE, value: /run/secrets/api_key }
+          volumeMounts:
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+          startupProbe: # "has it booted yet?"
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe: # "is it stuck?" -> restart it
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          readinessProbe: # "can it serve?" -> send traffic or not
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+          lifecycle:
+            preStop:
+              sleep: { seconds: 5 } # time to stop receiving traffic before shutting down
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: secrets
+          secret:
+            secretName: shipit-secrets
+            defaultMode: 0440
+            items: # the app gets only its own two secrets, not the database admin one
+              - { key: app_db_password, path: app_db_password }
+              - { key: api_key, path: api_key }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: shipit
+spec:
+  selector: { app: api }
+  ports:
+    - { port: 80, targetPort: http }
+---
+# During cluster maintenance, always keep at least 1 app pod alive.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: api
+  namespace: shipit
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: api }
