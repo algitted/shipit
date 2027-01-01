@@ -45,3 +45,38 @@ jobs:
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with: { languages: javascript-typescript }
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+
+  image: # build it, scan it, and prove it runs in Kubernetes
+    needs: [test, secrets, config, sast]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build
+        run: docker build --build-arg APP_VERSION="$GITHUB_SHA" -t shipit:local .
+      - name: Scan image for known vulnerabilities
+        run: >
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY"
+          image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 shipit:local
+      - name: Deploy to a throwaway cluster
+        run: |
+          kind create cluster --name ci
+          kind load docker-image shipit:local --name ci
+          mkdir secrets
+          for f in db_admin_password app_db_password api_key; do openssl rand -hex 32 > "secrets/$f.txt"; done
+          kubectl apply -f k8s/namespace.yaml
+          kubectl -n shipit create secret generic shipit-secrets \
+            --from-file=db_admin_password=secrets/db_admin_password.txt \
+            --from-file=app_db_password=secrets/app_db_password.txt \
+            --from-file=api_key=secrets/api_key.txt
+          kubectl -n shipit create configmap db-init --from-file=db/init.sql
+          kubectl apply -f k8s/
+          kubectl -n shipit rollout status statefulset/db --timeout=180s
+          kubectl -n shipit rollout status deployment/api --timeout=180s
+      - name: Smoke test
+        run: |
+          kubectl -n shipit port-forward service/api 3000:80 >/dev/null &
+          sleep 5
+          sh scripts/smoke.sh http://localhost:3000 secrets/api_key.txt
+      - name: Show what went wrong
+        if: failure()
+        run: kubectl -n shipit get pods; kubectl -n shipit describe pods; kubectl -n shipit logs -l app=api --tail=50
