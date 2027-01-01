@@ -106,7 +106,7 @@ jobs:
           docker load < image.tar.gz
           docker tag shipit:local "$IMAGE:$GITHUB_SHA"
           docker push "$IMAGE:$GITHUB_SHA"
-          REF="$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")"
+          REF="$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$GITHUB_SHA" | grep "^$IMAGE@")"
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" \
             image --format cyclonedx "$IMAGE:$GITHUB_SHA" > sbom.cdx.json
           cosign sign --yes "$REF"
